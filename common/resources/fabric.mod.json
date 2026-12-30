@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "crafterflick",
+  "version": "${version}",
+  "name": "Crafter Flick",
+  "description": "Select an area with a bone and automatically switch crafter slots on or off.",
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": { "client": ["dev.crafterflick.CrafterFlick"] },
+  "mixins": ["crafterflick.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.16.10",
+    "minecraft": "${mc}",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

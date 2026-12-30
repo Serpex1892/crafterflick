@@ -1,0 +1,42 @@
+plugins {
+    id 'net.fabricmc.fabric-loom-remap' version '1.20-SNAPSHOT' apply false
+}
+
+// One small project per Minecraft version. All of them share the code in common/.
+subprojects {
+    apply plugin: 'net.fabricmc.fabric-loom-remap'
+
+    group = 'dev.crafterflick'
+    version = rootProject.mod_version
+    base { archivesName = "crafterflick-mc${project.minecraft_version}" }
+
+    sourceSets.main {
+        java.srcDir rootProject.file('common/java')
+        resources.srcDir rootProject.file('common/resources')
+    }
+
+    dependencies {
+        minecraft "com.mojang:minecraft:${project.minecraft_version}"
+        mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
+        modImplementation "net.fabricmc:fabric-loader:${rootProject.loader_version}"
+        modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+    }
+
+    def modProps = [version: project.version.toString(), mc: project.minecraft_version.toString()]
+    processResources {
+        inputs.properties modProps
+        filesMatching('fabric.mod.json') { expand modProps }
+    }
+
+    java {
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
+    }
+    tasks.withType(JavaCompile).configureEach {
+        options.release = 21
+        options.encoding = 'UTF-8'
+    }
+
+    // Finished mods all land in jars/
+    remapJar { destinationDirectory = rootProject.file('jars') }
+}
