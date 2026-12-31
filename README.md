@@ -5,7 +5,14 @@ Client-side Fabric mod for Minecraft 1.21.4, 1.21.5 and 1.21.11. Needs Fabric Lo
 ## Use
 1. Hold a **bone** and left click a block for point A, then another block for point B.
 2. `/crafter edit`: click the slots that should be off.
-3. `/crafter start`, then walk along your crafters if they are not all in reach.
+3. `/crafter start`. The mod opens each crafter, sets the slots, closes it and walks to the next one.
+
+The area is shown as a red grid while you hold the bone or the mod is running. Point A is green, point B is blue.
+Crafters: yellow = to do, white = working on it, green = done, pink = problem (item in a slot, or no response).
+
+Walking: it steps up one block, drops at most three, and avoids gaps, water, lava and fire.
+It does not open doors, climb ladders or fly. Press A, S or D to steer yourself.
+Closing a crafter it opened (Esc) pauses the mod.
 
 | Command | What it does |
 |---|---|

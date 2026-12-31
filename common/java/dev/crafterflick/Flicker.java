@@ -1,11 +1,9 @@
 package dev.crafterflick;
 
 import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.client.network.ClientPlayerEntity;
-import net.minecraft.network.packet.c2s.play.CloseHandledScreenC2SPacket;
 import net.minecraft.screen.CrafterScreenHandler;
-import net.minecraft.screen.ScreenHandlerType;
+import net.minecraft.sound.SoundEvents;
 import net.minecraft.util.Hand;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.math.BlockPos;
@@ -13,17 +11,22 @@ import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Works through the crafters one at a time: open it (without showing the screen), switch the slots
- * that are wrong, wait until the server confirms, close it, go to the next one in reach.
+ * Works through the crafters one at a time: open its normal screen, switch the slots that
+ * are wrong, wait until the server confirms, close it, walk to the next one.
  */
 public final class Flicker {
     public enum State { STOPPED, RUNNING, PAUSED }
+
+    /** How a crafter is shown in the outline. */
+    public enum Mark { TODO, WORKING, DONE, PROBLEM }
 
     private enum Phase { OPENING, READING, SENDING, CONFIRMING }
 
@@ -34,6 +37,7 @@ public final class Flicker {
 
     private final Config config;
     private final Selection selection;
+    private final Walker walker = new Walker();
 
     private State state = State.STOPPED;
     private int run;
@@ -60,6 +64,17 @@ public final class Flicker {
 
     public State state() {
         return state;
+    }
+
+    /** True while a crafter screen that the mod opened is open or about to open. */
+    public boolean working() {
+        return current != null;
+    }
+
+    public Mark markOf(BlockPos pos) {
+        if (pos.equals(current)) return Mark.WORKING;
+        if (failed.contains(pos) || blockedByItems.contains(pos)) return Mark.PROBLEM;
+        return done.contains(pos) ? Mark.DONE : Mark.TODO;
     }
 
     public void start() {
@@ -110,25 +125,16 @@ public final class Flicker {
         tries.clear();
         cooldown = 0;
         scanTimer = 0;
+        walker.reset();
     }
 
     /** Left the world. */
-    public void abort() {
+    public void abort(MinecraftClient mc) {
+        walker.stop(mc);
         state = State.STOPPED;
         current = null;
         handler = null;
         resetProgress();
-    }
-
-    /** Called by the mixin. Returns true if we opened this crafter and no screen should be shown. */
-    public boolean onOpenScreen(int syncId, ScreenHandlerType<?> type) {
-        if (current == null || phase != Phase.OPENING || type != ScreenHandlerType.CRAFTER_3X3) return false;
-        ClientPlayerEntity player = MinecraftClient.getInstance().player;
-        if (player == null) return false;
-        handler = ScreenHandlerType.CRAFTER_3X3.create(syncId, player.getInventory());
-        player.currentScreenHandler = handler;
-        enter(Phase.READING);
-        return true;
     }
 
     public void tick(MinecraftClient mc) {
@@ -137,11 +143,16 @@ public final class Flicker {
             tickCurrent(mc);
             return;
         }
-        if (state != State.RUNNING) return;
+        // Never act while the player has any screen open.
+        if (state != State.RUNNING || mc.currentScreen != null) {
+            walker.stop(mc);
+            return;
+        }
         if (cooldown > 0) {
             cooldown--;
             return;
         }
+        if (walker.walking()) walker.tick(mc);
         if (scanTimer > 0) {
             scanTimer--;
             return;
@@ -156,8 +167,6 @@ public final class Flicker {
             CrafterFlick.say("§cStopped: the selected area is not in this world.");
             return;
         }
-        // Don't fight with a chest, the inventory or the edit screen the player has open.
-        if (mc.currentScreen instanceof HandledScreen || mc.currentScreen instanceof EditScreen) return;
         if (player.currentScreenHandler != player.playerScreenHandler) return;
         if (player.isSpectator() || !player.isAlive()) return;
 
@@ -166,10 +175,10 @@ public final class Flicker {
         double reach = player.getBlockInteractionRange();
         BlockPos best = null;
         double bestDistance = reach * reach;
-        int left = 0;
+        List<BlockPos> left = new ArrayList<>();
         for (BlockPos pos : scan.crafters()) {
             if (done.contains(pos) || failed.contains(pos)) continue;
-            left++;
+            left.add(pos);
             double distance = eye.squaredDistanceTo(closestPoint(pos, eye));
             if (distance < bestDistance) {
                 bestDistance = distance;
@@ -178,6 +187,7 @@ public final class Flicker {
         }
 
         if (best != null) {
+            walker.stop(mc);
             // Sneaking with an item in hand would place the item instead of opening the crafter.
             boolean holding = !player.getMainHandStack().isEmpty() || !player.getOffHandStack().isEmpty();
             if (player.isSneaking() && holding) {
@@ -188,12 +198,12 @@ public final class Flicker {
             return;
         }
 
-        scanTimer = 5;
-        if (left > 0) {
-            CrafterFlick.hud("§a" + done.size() + " done §7- §e" + left + " left, walk closer to them");
-        } else if (!scan.everythingLoaded()) {
-            CrafterFlick.hud("§a" + done.size() + " done §7- §ewalk closer to the rest of the area");
+        scanTimer = 4;
+        List<BlockPos> targets = left.isEmpty() ? scan.unloaded() : left;
+        if (!targets.isEmpty()) {
+            walk(mc, targets, reach, done.size() + " done §7- §e" + (left.isEmpty() ? "" : left.size() + " left, "));
         } else {
+            walker.stop(mc);
             state = State.STOPPED;
             String message = "§aDone! §f" + done.size() + "§a crafters are set.";
             if (!blockedByItems.isEmpty()) {
@@ -202,6 +212,15 @@ public final class Flicker {
             if (!failed.isEmpty()) message += " §c" + failed.size() + " did not respond.";
             CrafterFlick.say(message);
         }
+    }
+
+    private void walk(MinecraftClient mc, List<BlockPos> targets, double reach, String progress) {
+        Walker.Result result = walker.walking() ? Walker.Result.WALKING : walker.walkTo(mc, targets, reach);
+        CrafterFlick.hud("§a" + progress + switch (result) {
+            case WALKING -> "§ewalking there";
+            case NO_WAY -> "§cno safe way found, walk closer yourself";
+            case FLYING -> "§eland so I can walk there";
+        });
     }
 
     private void open(MinecraftClient mc, BlockPos pos, Vec3d eye) {
@@ -221,10 +240,24 @@ public final class Flicker {
     private void tickCurrent(MinecraftClient mc) {
         phaseTicks++;
         if (phase == Phase.OPENING) {
-            if (phaseTicks > OPEN_TIMEOUT) finish(mc, false);
+            if (mc.player.currentScreenHandler instanceof CrafterScreenHandler opened) {
+                handler = opened;
+                enter(Phase.READING);
+            } else if (phaseTicks > OPEN_TIMEOUT) {
+                finish(mc, false);
+            }
             return;
         }
-        if (mc.player.currentScreenHandler != handler) { // the server closed it, e.g. we walked away
+        if (mc.player.currentScreenHandler != handler) { // closed by the player or the server
+            Vec3d eye = mc.player.getEyePos();
+            if (state == State.RUNNING && eye.distanceTo(closestPoint(current, eye)) < mc.player.getBlockInteractionRange()) {
+                state = State.PAUSED;
+                tries.remove(current);
+                current = null;
+                handler = null;
+                CrafterFlick.say("§ePaused because the crafter was closed. §7/crafter start to go on.");
+                return;
+            }
             finish(mc, false);
             return;
         }
@@ -237,6 +270,7 @@ public final class Flicker {
                 while (nextSlot < 9 && budget > 0) {
                     if (needsFlick(nextSlot)) {
                         mc.interactionManager.slotChangedState(nextSlot, handler.syncId, !wanted[nextSlot]);
+                        mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.4f, wanted[nextSlot] ? 0.75f : 1.0f);
                         budget--;
                     }
                     nextSlot++;
@@ -277,8 +311,7 @@ public final class Flicker {
             }
         }
         if (handler != null && mc.player.currentScreenHandler == handler) {
-            mc.player.networkHandler.sendPacket(new CloseHandledScreenC2SPacket(handler.syncId));
-            mc.player.currentScreenHandler = mc.player.playerScreenHandler;
+            mc.player.closeHandledScreen();
         }
         current = null;
         handler = null;

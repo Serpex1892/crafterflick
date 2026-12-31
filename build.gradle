@@ -13,6 +13,7 @@ subprojects {
     sourceSets.main {
         java.srcDir rootProject.file('common/java')
         resources.srcDir rootProject.file('common/resources')
+        java.exclude 'dev/crafterflick/mixin/**' // left over from version 1.0.0
     }
 
     dependencies {

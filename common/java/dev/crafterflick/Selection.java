@@ -1,11 +1,9 @@
 package dev.crafterflick;
 
-import dev.crafterflick.compat.Compat;
 import net.minecraft.block.entity.BlockEntity;
 import net.minecraft.block.entity.CrafterBlockEntity;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.chunk.WorldChunk;
 
 import java.util.ArrayList;
@@ -46,6 +44,19 @@ public final class Selection {
         return config.a != null && config.b != null && worldKey().equals(config.world);
     }
 
+    /** True if at least point A is set here. */
+    public boolean started() {
+        return config.a != null && worldKey().equals(config.world);
+    }
+
+    public int[] a() {
+        return config.a;
+    }
+
+    public int[] b() {
+        return config.b;
+    }
+
     private int min(int axis) {
         return Math.min(config.a[axis], config.b[axis]);
     }
@@ -60,18 +71,22 @@ public final class Selection {
                 && p.getZ() >= min(2) && p.getZ() <= max(2);
     }
 
-    public record Scan(List<BlockPos> crafters, boolean everythingLoaded) {}
+    /** unloaded holds one spot of the area per chunk that is too far away to be loaded. */
+    public record Scan(List<BlockPos> crafters, List<BlockPos> unloaded) {}
 
     /** Finds crafters through the loaded chunks' block entities, so big areas stay cheap. */
     public Scan scan() {
         List<BlockPos> found = new ArrayList<>();
-        boolean loaded = true;
+        List<BlockPos> unloaded = new ArrayList<>();
         var chunks = MinecraftClient.getInstance().world.getChunkManager();
         for (int cx = min(0) >> 4; cx <= max(0) >> 4; cx++) {
             for (int cz = min(2) >> 4; cz <= max(2) >> 4; cz++) {
                 WorldChunk chunk = chunks.getWorldChunk(cx, cz);
                 if (chunk == null) {
-                    loaded = false;
+                    unloaded.add(new BlockPos(
+                            Math.max(min(0), Math.min(max(0), cx * 16 + 8)),
+                            (min(1) + max(1)) / 2,
+                            Math.max(min(2), Math.min(max(2), cz * 16 + 8))));
                     continue;
                 }
                 for (BlockEntity be : chunk.getBlockEntities().values()) {
@@ -81,38 +96,7 @@ public final class Selection {
                 }
             }
         }
-        return new Scan(found, loaded);
-    }
-
-    /** Draws the edges of the box with particles. */
-    public void drawOutline() {
-        MinecraftClient mc = MinecraftClient.getInstance();
-        if (config.a == null || !worldKey().equals(config.world)) return;
-        int[] b = config.b == null ? config.a : config.b;
-        double[] lo = new double[3];
-        double[] hi = new double[3];
-        for (int i = 0; i < 3; i++) {
-            lo[i] = Math.min(config.a[i], b[i]);
-            hi[i] = Math.max(config.a[i], b[i]) + 1;
-        }
-        Vec3d eye = mc.player.getEyePos();
-        for (int axis = 0; axis < 3; axis++) {
-            int u = (axis + 1) % 3;
-            int v = (axis + 2) % 3;
-            double length = hi[axis] - lo[axis];
-            int steps = (int) Math.max(1, Math.min(64, Math.ceil(length)));
-            for (int corner = 0; corner < 4; corner++) {
-                double[] p = new double[3];
-                p[u] = (corner & 1) == 0 ? lo[u] : hi[u];
-                p[v] = (corner & 2) == 0 ? lo[v] : hi[v];
-                for (int s = 0; s <= steps; s++) {
-                    p[axis] = lo[axis] + length * s / steps;
-                    if (eye.squaredDistanceTo(p[0], p[1], p[2]) < 32 * 32) {
-                        Compat.particle(mc.world, p[0], p[1], p[2]);
-                    }
-                }
-            }
-        }
+        return new Scan(found, unloaded);
     }
 
     private static String worldKey() {

@@ -6,8 +6,10 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.event.client.player.ClientPreAttackCallback;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.screen.ingame.CrafterScreen;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.item.Item;
 import net.minecraft.item.Items;
@@ -24,20 +26,21 @@ import static net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.lit
 public final class CrafterFlick implements ClientModInitializer {
     public static final Logger LOGGER = LoggerFactory.getLogger("crafterflick");
     /** The selection tool. */
-    private static final Item WAND = Items.BONE;
+    static final Item WAND = Items.BONE;
 
-    public static Flicker flicker;
-
+    private Flicker flicker;
+    private Outline outline;
     private Config config;
     private Selection selection;
     private boolean openEditor;
-    private int outlineTimer;
 
     @Override
     public void onInitializeClient() {
         config = Config.load();
         selection = new Selection(config);
         flicker = new Flicker(config, selection);
+        outline = new Outline(selection, flicker);
+        Compat.onWorldRender(outline::draw);
 
         KeyBinding start = KeyBindingHelper.registerKeyBinding(Compat.key("key.crafterflick.start", GLFW.GLFW_KEY_K));
         KeyBinding pause = KeyBindingHelper.registerKeyBinding(Compat.key("key.crafterflick.pause", GLFW.GLFW_KEY_J));
@@ -46,7 +49,8 @@ public final class CrafterFlick implements ClientModInitializer {
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (mc.player == null || mc.world == null || mc.interactionManager == null) {
-                flicker.abort();
+                flicker.abort(mc);
+                outline.hide();
                 return;
             }
             while (start.wasPressed()) flicker.start();
@@ -58,11 +62,17 @@ public final class CrafterFlick implements ClientModInitializer {
                 openEditor = false;
                 mc.setScreen(new EditScreen(config, flicker::resetProgress));
             }
-            if (mc.player.getMainHandStack().isOf(WAND) && --outlineTimer <= 0) {
-                outlineTimer = 10;
-                selection.drawOutline();
-            }
             flicker.tick(mc);
+            outline.tick(mc);
+        });
+
+        // Minecraft ignores normal key binds while a screen is open, so listen on the crafters we open too.
+        ScreenEvents.AFTER_INIT.register((mc, screen, width, height) -> {
+            if (!(screen instanceof CrafterScreen) || !flicker.working()) return;
+            Compat.onKeyPress(screen, pressed -> {
+                if (pressed.test(pause)) flicker.pause();
+                if (pressed.test(stop)) flicker.stop();
+            });
         });
 
         // Left click with the bone selects instead of breaking the block.
